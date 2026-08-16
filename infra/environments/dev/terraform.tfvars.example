@@ -1,0 +1,17 @@
+# Copy to terraform.tfvars and fill in. terraform.tfvars is gitignored.
+
+# Your public IP. Find it with: curl -s https://checkip.amazonaws.com
+admin_cidrs = ["0.0.0.0/0"]
+
+# Contents of your public key file.
+# Generate with: ssh-keygen -t ed25519 -f ~/.ssh/pulsedesk -C "pulsedesk-cluster"
+# Then:          cat ~/.ssh/pulsedesk.pub
+ssh_public_key = "ssh-ed25519 AAAAC3NzaC1... pulsedesk-cluster"
+
+aws_region  = "eu-west-2"
+k8s_version = "1.31"
+
+control_plane_instance_type = "t3.medium"
+worker_instance_type        = "t3.small"
+worker_count                = 2
+use_spot_workers            = true

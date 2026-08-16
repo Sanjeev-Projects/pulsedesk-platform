@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+#
+# Worker bootstrap.
+#
+# Prepares the node identically to the control plane, then waits for the join
+# command to appear in Parameter Store and joins. Progress is in
+# /var/log/k8s-bootstrap.log.
+#
+set -euxo pipefail
+exec > >(tee -a /var/log/k8s-bootstrap.log) 2>&1
+K8S_VERSION="${k8s_version}"
+SSM_PARAM="${ssm_join_param}"
+AWS_REGION="${aws_region}"
+CONTROL_PLANE_PRIVATE_IP="${control_plane_private_ip}"
+echo "=== [1/6] Kernel prerequisites ==="
+swapoff -a
+sed -i '/ swap / s/^\(.*\)$/#\1/g' /etc/fstab
+cat <<'EOF' >/etc/modules-load.d/k8s.conf
+overlay
+br_netfilter
+EOF
+modprobe overlay
+modprobe br_netfilter
+cat <<'EOF' >/etc/sysctl.d/99-kubernetes.conf
+net.bridge.bridge-nf-call-iptables  = 1
+net.bridge.bridge-nf-call-ip6tables = 1
+net.ipv4.ip_forward                 = 1
+EOF
+sysctl --system
+echo "=== [2/6] Base packages ==="
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y apt-transport-https ca-certificates curl gnupg unzip jq \
+  conntrack socat ethtool
+echo "=== [3/6] AWS CLI ==="
+curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscli.zip
+unzip -q /tmp/awscli.zip -d /tmp
+/tmp/aws/install
+rm -rf /tmp/awscli.zip /tmp/aws
+echo "=== [4/6] containerd ==="
+apt-get install -y containerd
+mkdir -p /etc/containerd
+containerd config default >/etc/containerd/config.toml
+# Must match the kubelet's cgroup driver, or pods die unpredictably under
+# memory pressure.
+sed -i 's/SystemdCgroup = false/SystemdCgroup = true/' /etc/containerd/config.toml
+systemctl restart containerd
+systemctl enable containerd
+echo "=== [5/6] kubeadm, kubelet, kubectl ==="
+mkdir -p /etc/apt/keyrings
+curl -fsSL "https://pkgs.k8s.io/core:/stable:/v$${K8S_VERSION}/deb/Release.key" \
+  | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v$${K8S_VERSION}/deb/ /" \
+  >/etc/apt/sources.list.d/kubernetes.list
+apt-get update -y
+apt-get install -y kubelet kubeadm kubectl
+echo "=== Configure ECR image-pull authentication ==="
+mkdir -p /etc/kubernetes
+mkdir -p /usr/local/lib/kubelet-credential-provider
+curl -fsSL \
+  "https://artifacts.k8s.io/binaries/cloud-provider-aws/v1.31.0/linux/amd64/ecr-credential-provider-linux-amd64" \
+  -o /usr/local/lib/kubelet-credential-provider/ecr-credential-provider
+chmod 0755 /usr/local/lib/kubelet-credential-provider/ecr-credential-provider
+
+cat <<'EOF' >/etc/kubernetes/ecr-credential-provider-config.yaml
+apiVersion: kubelet.config.k8s.io/v1
+kind: CredentialProviderConfig
+providers:
+  - name: ecr-credential-provider
+    apiVersion: credentialprovider.kubelet.k8s.io/v1
+    matchImages:
+      - "*.dkr.ecr.*.amazonaws.com"
+    defaultCacheDuration: "12h"
+EOF
+
+cat <<'EOF' >/etc/default/kubelet
+KUBELET_EXTRA_ARGS="--image-credential-provider-config=/etc/kubernetes/ecr-credential-provider-config.yaml --image-credential-provider-bin-dir=/usr/local/lib/kubelet-credential-provider"
+EOF
+apt-mark hold kubelet kubeadm kubectl
+systemctl enable kubelet
+echo "=== [6/6] Join the cluster ==="
+# Workers and the control plane boot in parallel, so the join command will not
+# exist yet. Poll rather than sleeping a fixed interval: the control plane takes
+# anywhere from three to eight minutes depending on image pull speed, and a
+# fixed wait either fails early or wastes time.
+#
+# A fixed SSM parameter can survive a previous cluster. Only use a join command
+# for this control plane; otherwise a worker can consume an old command before
+# this control plane has finished publishing its own.
+# 60 attempts at 15s is a 15-minute ceiling.
+ATTEMPTS=0
+MAX_ATTEMPTS=60
+while true; do
+  JOIN_CMD=$(aws ssm get-parameter \
+    --region "$${AWS_REGION}" \
+    --name "$${SSM_PARAM}" \
+    --with-decryption \
+    --query 'Parameter.Value' \
+    --output text 2>/dev/null || true)
+  if [[ "$${JOIN_CMD}" == "kubeadm join $${CONTROL_PLANE_PRIVATE_IP}:6443 "* ]]; then
+    break
+  fi
+  ATTEMPTS=$((ATTEMPTS + 1))
+  if [ "$${ATTEMPTS}" -ge "$${MAX_ATTEMPTS}" ]; then
+    echo "FATAL: a join command for $${CONTROL_PLANE_PRIVATE_IP} did not appear in $${SSM_PARAM} after 15 minutes."
+    echo "Check the control plane's /var/log/k8s-bootstrap.log."
+    exit 1
+  fi
+  echo "Waiting for the current control plane (attempt $${ATTEMPTS}/$${MAX_ATTEMPTS})..."
+  sleep 15
+done
+echo "Join command retrieved. Joining."
+eval "$${JOIN_CMD} --node-name=$(hostname -s)"
+echo "=== Worker joined ==="
+touch /var/lib/k8s-bootstrap-complete

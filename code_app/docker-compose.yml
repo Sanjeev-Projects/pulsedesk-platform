@@ -1,0 +1,86 @@
+name: pulsedesk
+
+services:
+  db:
+    image: mysql:8.4
+    environment:
+    
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD in .env}
+      MYSQL_USER: ${MYSQL_USER:-pulsedesk}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-pulsedesk}
+    command:
+      # utf8mb4 throughout. MySQL's older "utf8" is a 3-byte encoding that
+      # cannot store emoji or many CJK characters, and the failure shows up as
+      # silently truncated text rather than an error.
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysqldata:/var/lib/mysql
+    expose:
+      - 3306
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    healthcheck:
+      # mysqladmin ping, not a TCP check: MySQL accepts connections for several
+      # seconds before it can serve queries, and the backend crashes if its
+      # first query lands in that window.
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root",
+             "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+  backend:
+    build:
+      context: ./backend
+      args:
+        GIT_SHA: ${GIT_SHA:-local}
+    environment:
+      MYSQL_USER: ${MYSQL_USER:-pulsedesk}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD in .env}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-pulsedesk}
+      MYSQL_HOST: db
+      MYSQL_PORT: "3306"
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      GIT_SHA: ${GIT_SHA:-local}
+      # nginx proxies /api on the same origin, so the browser never makes a
+      # cross-origin request and CORS is not needed.
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+    depends_on: 
+       db:
+        condition: service_healthy
+        
+    expose:
+      - "8000"
+    ports:
+      - 8000:8000
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        GIT_SHA: ${GIT_SHA:-local}
+    environment:
+      VITE_API_TARGET: http://backend:8000
+      BACKEND_HOST: backend
+      BACKEND_PORT: "8000"
+    ports:
+      - "${HTTP_PORT:-8080}:5173"
+    depends_on:
+      - backend
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+
+volumes:
+  mysqldata:

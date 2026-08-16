@@ -1,0 +1,595 @@
+/* PulseDesk — incident command console.
+ *
+ * Direction: a flight-deck instrument panel, not a business dashboard. The
+ * base is deep petrol rather than black, so the surface has colour of its own
+ * and the severity hues read as signals against it rather than as the only
+ * things on screen.
+ *
+ * Rule applied throughout: saturation belongs to severity alone. Nothing is
+ * coloured for decoration, so any colour on the page carries information.
+ */
+
+:root {
+  /* Surfaces — petrol, cool, with a blue-green cast */
+  --abyss:  #0A1418;
+  --deck:   #11212A;
+  --raised: #162A34;
+  --rule:   #1E3540;
+
+  /* Text */
+  --bone:   #E8F0F2;
+  --mist:   #7E9AA6;
+  --faint:  #4A6672;
+
+  /* Severity — the only saturated values in the system */
+  --sev1:   #FF4D5E;
+  --sev2:   #FFA033;
+  --sev3:   #35C6E8;
+  --sev4:   #6E8B98;
+  --vital:  #3DDC97;
+
+  /* Type: Chakra Petch is drawn from HUD and instrument lettering; Archivo
+     carries the prose; JetBrains Mono handles every figure and timer. */
+  --display: "Chakra Petch", system-ui, sans-serif;
+  --body:    "Archivo", system-ui, sans-serif;
+  --mono:    "JetBrains Mono", ui-monospace, monospace;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--abyss);
+  color: var(--bone);
+  font-family: var(--body);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* A faint grid, as on a plotting surface. Kept very low contrast so it reads
+   as texture rather than as a table. */
+.console {
+  min-height: 100vh;
+  background-image:
+    linear-gradient(to right, rgba(30, 53, 64, 0.28) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(30, 53, 64, 0.28) 1px, transparent 1px);
+  background-size: 56px 56px;
+}
+
+.panel__title {
+  margin: 0 0 14px;
+  font-family: var(--display);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--mist);
+}
+
+/* ===================== Command bar ===================== */
+
+.command {
+  display: grid;
+  grid-template-columns: minmax(200px, 260px) minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: 28px;
+  padding: 18px 28px;
+  background: var(--deck);
+  border-bottom: 1px solid var(--rule);
+}
+
+.command__brand { display: flex; align-items: center; gap: 14px; }
+
+.command__brand h1 {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 27px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1;
+}
+
+.command__eyebrow {
+  margin: 3px 0 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--mist);
+}
+
+/* The beacon takes the colour of the worst open severity, so the brand mark
+   itself is a status light. */
+.beacon {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  border-radius: 50%;
+  animation: beacon 2.6s ease-in-out infinite;
+}
+
+.beacon--sev1  { background: var(--sev1);  box-shadow: 0 0 14px rgba(255, 77, 94, 0.55); }
+.beacon--sev2  { background: var(--sev2);  box-shadow: 0 0 12px rgba(255, 160, 51, 0.4); }
+.beacon--sev3  { background: var(--sev3); }
+.beacon--sev4  { background: var(--sev4); }
+.beacon--vital { background: var(--vital); }
+
+@keyframes beacon {
+  0%, 100% { opacity: 1;    transform: scale(1); }
+  50%      { opacity: 0.35; transform: scale(0.8); }
+}
+
+/* Signature: the live trace. Given real width because it is the element the
+   design is built around, not an ornament tucked into a corner. */
+.command__wave { min-width: 0; display: flex; align-items: center; }
+
+.pulsewave {
+  width: 100%;
+  height: 68px;
+  display: block;
+}
+
+.command__readout { text-align: right; }
+
+.readout__status {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 25px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1;
+}
+
+.readout__status--sev1  { color: var(--sev1); }
+.readout__status--sev2  { color: var(--sev2); }
+.readout__status--sev3  { color: var(--sev3); }
+.readout__status--sev4  { color: var(--sev4); }
+.readout__status--vital { color: var(--vital); }
+
+.readout__figures {
+  display: flex;
+  justify-content: flex-end;
+  gap: 22px;
+  margin: 10px 0 0;
+}
+
+.readout__figures div { text-align: right; }
+
+.readout__figures dt {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.readout__figures dd {
+  margin: 2px 0 0;
+  font-family: var(--mono);
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  color: var(--bone);
+}
+
+.command__build {
+  margin: 8px 0 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--faint);
+}
+
+/* ===================== Layout ===================== */
+
+.grid {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: 22px;
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 22px 28px 72px;
+  align-items: start;
+}
+
+.grid__side {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  position: sticky;
+  top: 22px;
+}
+
+/* ===================== Severity ladder ===================== */
+
+.ladder {
+  padding: 18px;
+  background: var(--deck);
+  border: 1px solid var(--rule);
+}
+
+.rung {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) 26px;
+  grid-template-areas:
+    "code track count"
+    ".    label label";
+  align-items: center;
+  gap: 3px 10px;
+  margin-bottom: 12px;
+}
+
+.rung:last-child { margin-bottom: 0; }
+
+.rung__code {
+  grid-area: code;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.rung[data-sev="SEV1"] .rung__code { color: var(--sev1); }
+.rung[data-sev="SEV2"] .rung__code { color: var(--sev2); }
+.rung[data-sev="SEV3"] .rung__code { color: var(--sev3); }
+.rung[data-sev="SEV4"] .rung__code { color: var(--sev4); }
+
+.rung__track {
+  grid-area: track;
+  height: 7px;
+  background: var(--abyss);
+  border: 1px solid var(--rule);
+  overflow: hidden;
+}
+
+.rung__bar {
+  height: 100%;
+  min-width: 0;
+  transition: width 340ms cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+.rung[data-sev="SEV1"] .rung__bar { background: var(--sev1); }
+.rung[data-sev="SEV2"] .rung__bar { background: var(--sev2); }
+.rung[data-sev="SEV3"] .rung__bar { background: var(--sev3); }
+.rung[data-sev="SEV4"] .rung__bar { background: var(--sev4); }
+
+.rung__count {
+  grid-area: count;
+  font-family: var(--mono);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.rung__label {
+  grid-area: label;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+/* Levels with nothing open recede rather than disappearing: the absence is
+   itself information worth showing. */
+.rung[data-empty="true"] .rung__code,
+.rung[data-empty="true"] .rung__count { color: var(--faint); }
+
+/* ===================== Declare form ===================== */
+
+.declare {
+  padding: 18px;
+  background: var(--deck);
+  border: 1px solid var(--rule);
+}
+
+.field { margin-bottom: 15px; }
+
+.field label,
+.field legend {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--mist);
+  margin-bottom: 6px;
+  padding: 0;
+}
+
+.hint { color: var(--faint); letter-spacing: 0.06em; }
+
+.field input,
+.field textarea {
+  width: 100%;
+  padding: 10px 11px;
+  font-family: var(--body);
+  font-size: 14px;
+  color: var(--bone);
+  background: var(--abyss);
+  border: 1px solid var(--rule);
+  border-radius: 0;
+}
+
+.field textarea { resize: vertical; }
+
+.field input::placeholder,
+.field textarea::placeholder { color: var(--faint); }
+
+.field--severity { border: none; margin: 0 0 15px; padding: 0; }
+
+/* Severity as a visible scale rather than a collapsed dropdown: at 3am the
+   whole range should be on screen at once. */
+.segments { display: grid; gap: 5px; }
+
+.segment {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--abyss);
+  border: 1px solid var(--rule);
+  cursor: pointer;
+}
+
+.segment input { position: absolute; opacity: 0; pointer-events: none; }
+
+.segment__code {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mist);
+}
+
+.segment__label { font-size: 12px; color: var(--faint); }
+
+.segment:hover { border-color: var(--faint); }
+
+.segment.is-on { background: var(--raised); }
+.segment.is-on .segment__label { color: var(--bone); }
+
+.segment.is-on[data-sev="SEV1"] { border-color: var(--sev1); }
+.segment.is-on[data-sev="SEV2"] { border-color: var(--sev2); }
+.segment.is-on[data-sev="SEV3"] { border-color: var(--sev3); }
+.segment.is-on[data-sev="SEV4"] { border-color: var(--sev4); }
+
+.segment.is-on[data-sev="SEV1"] .segment__code { color: var(--sev1); }
+.segment.is-on[data-sev="SEV2"] .segment__code { color: var(--sev2); }
+.segment.is-on[data-sev="SEV3"] .segment__code { color: var(--sev3); }
+.segment.is-on[data-sev="SEV4"] .segment__code { color: var(--sev4); }
+
+.declare__go {
+  width: 100%;
+  padding: 12px;
+  font-family: var(--display);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--abyss);
+  background: var(--bone);
+  border: none;
+  cursor: pointer;
+}
+
+.declare__go:hover:not(:disabled) { background: #fff; }
+.declare__go:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.declare__error {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: var(--sev1);
+}
+
+/* ===================== Ledger ===================== */
+
+.ledger__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.ledger__bar .panel__title { margin: 0; }
+
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+
+.tab {
+  padding: 6px 12px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--mist);
+  background: transparent;
+  border: 1px solid var(--rule);
+  cursor: pointer;
+}
+
+.tab:hover { color: var(--bone); border-color: var(--faint); }
+
+.tab.is-on {
+  color: var(--abyss);
+  background: var(--bone);
+  border-color: var(--bone);
+}
+
+/* Each incident is a control strip: severity edge, running clock, detail. */
+.strip {
+  display: grid;
+  grid-template-columns: 3px 108px minmax(0, 1fr) auto;
+  gap: 0 18px;
+  background: var(--deck);
+  border: 1px solid var(--rule);
+  border-left: none;
+  margin-bottom: 7px;
+}
+
+.strip__edge { background: var(--sev4); }
+.strip[data-sev="SEV1"] .strip__edge { background: var(--sev1); }
+.strip[data-sev="SEV2"] .strip__edge { background: var(--sev2); }
+.strip[data-sev="SEV3"] .strip__edge { background: var(--sev3); }
+.strip[data-sev="SEV4"] .strip__edge { background: var(--sev4); }
+
+/* Only the top severity gets a glow. Spending the effect everywhere would
+   make it mean nothing. */
+.strip[data-sev="SEV1"][data-status="open"],
+.strip[data-sev="SEV1"][data-status="investigating"] {
+  box-shadow: inset 2px 0 18px -8px var(--sev1);
+}
+
+.strip[data-status="resolved"] { opacity: 0.5; }
+
+.strip__clock {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 14px 0 14px 16px;
+  border-right: 1px solid var(--rule);
+}
+
+/* The clock gets the largest type on the row, because it is the number people
+   actually watch while an incident is running. */
+.strip__time {
+  font-family: var(--mono);
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+  color: var(--bone);
+}
+
+.strip[data-status="resolved"] .strip__time { color: var(--vital); }
+
+.strip__timelabel {
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.strip__body { padding: 14px 0; min-width: 0; }
+
+.strip__meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: var(--faint);
+  margin-bottom: 6px;
+}
+
+.strip__ref { color: var(--mist); font-weight: 600; }
+
+.strip__sev { font-weight: 700; }
+.strip[data-sev="SEV1"] .strip__sev { color: var(--sev1); }
+.strip[data-sev="SEV2"] .strip__sev { color: var(--sev2); }
+.strip[data-sev="SEV3"] .strip__sev { color: var(--sev3); }
+.strip[data-sev="SEV4"] .strip__sev { color: var(--sev4); }
+
+.strip__service { color: var(--mist); }
+.strip__state { text-transform: uppercase; }
+
+.strip__title {
+  margin: 0;
+  font-family: var(--body);
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.strip__note {
+  margin: 5px 0 0;
+  font-size: 13px;
+  color: var(--mist);
+  overflow-wrap: anywhere;
+}
+
+.strip__actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 14px 16px;
+  flex-wrap: wrap;
+}
+
+.act {
+  padding: 6px 10px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  color: var(--mist);
+  background: transparent;
+  border: 1px solid var(--rule);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.act:hover { color: var(--bone); border-color: var(--faint); }
+.act--resolve:hover { color: var(--vital); border-color: var(--vital); }
+.act--remove:hover  { color: var(--sev1);  border-color: var(--sev1); }
+
+/* ===================== States ===================== */
+
+.state {
+  padding: 52px 22px;
+  text-align: center;
+  background: var(--deck);
+  border: 1px solid var(--rule);
+}
+
+.state p {
+  margin: 0 0 5px;
+  font-family: var(--display);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.state span { font-size: 13px; color: var(--mist); }
+.state--error p { color: var(--sev1); }
+
+/* ===================== Focus, motion, responsive ===================== */
+
+:where(input, textarea, button, .segment):focus-visible {
+  outline: 2px solid var(--sev3);
+  outline-offset: 2px;
+}
+
+@media (max-width: 1080px) {
+  .command {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .command__readout { text-align: left; }
+  .readout__figures { justify-content: flex-start; }
+  .command__wave { order: 3; }
+  .pulsewave { height: 54px; }
+}
+
+@media (max-width: 860px) {
+  .grid { grid-template-columns: 1fr; padding: 18px 14px 56px; }
+  .grid__side { position: static; }
+  .strip {
+    grid-template-columns: 3px minmax(0, 1fr);
+    grid-template-areas:
+      "edge clock"
+      "edge body"
+      "edge actions";
+  }
+  .strip__edge   { grid-area: edge; }
+  .strip__clock  { grid-area: clock; border-right: none; padding: 14px 16px 0; }
+  .strip__body   { grid-area: body; padding: 8px 16px; }
+  .strip__actions{ grid-area: actions; padding: 0 16px 14px; }
+  .command { padding: 14px 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .beacon { animation: none; }
+  .rung__bar { transition: none; }
+}

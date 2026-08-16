@@ -1,0 +1,24 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: pulsedesk
+  namespace: argocd
+spec:
+  project: pulsedesk-project
+  source:
+    repoURL: 'https://github.com/<ORG>/<REPO>.git' # <-- replace
+    targetRevision: main
+    path: k8s
+  destination:
+    server: 'https://kubernetes.default.svc'
+    namespace: default
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ApplyOutOfSyncOnly=true
+  info:
+    - name: description
+      value: "PulselDesk app (frontend + backend) managed by Argo CD"

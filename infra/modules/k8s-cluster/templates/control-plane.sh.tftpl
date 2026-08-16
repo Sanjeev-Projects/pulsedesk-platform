@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+#
+# Control plane bootstrap.
+#
+# Runs once at first boot. Progress is written to /var/log/k8s-bootstrap.log —
+# check there first when the cluster does not come up, since cloud-init output
+# is otherwise buried in /var/log/cloud-init-output.log.
+#
+set -euxo pipefail
+exec > >(tee -a /var/log/k8s-bootstrap.log) 2>&1
+
+K8S_VERSION="${k8s_version}"
+POD_CIDR="${pod_cidr}"
+SSM_PARAM="${ssm_join_param}"
+AWS_REGION="${aws_region}"
+
+echo "=== [1/8] Kernel prerequisites ==="
+
+# The kubelet refuses to start with swap enabled unless explicitly configured
+# to tolerate it. Ubuntu images may enable it, so disable both now and across
+# reboots.
+swapoff -a
+sed -i '/ swap / s/^\(.*\)$/#\1/g' /etc/fstab
+
+# overlay is required by containerd's snapshotter; br_netfilter makes bridged
+# traffic visible to iptables, which is how kube-proxy implements Services.
+cat <<'EOF' >/etc/modules-load.d/k8s.conf
+overlay
+br_netfilter
+EOF
+modprobe overlay
+modprobe br_netfilter
+
+# Without ip_forward, traffic cannot cross between pods on different nodes.
+cat <<'EOF' >/etc/sysctl.d/99-kubernetes.conf
+net.bridge.bridge-nf-call-iptables  = 1
+net.bridge.bridge-nf-call-ip6tables = 1
+net.ipv4.ip_forward                 = 1
+EOF
+sysctl --system
+
+echo "=== [2/8] Base packages ==="
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y apt-transport-https ca-certificates curl gnupg unzip jq \
+  conntrack socat ethtool
+
+echo "=== [3/8] AWS CLI ==="
+# Needed to publish the join command to Parameter Store.
+curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscli.zip
+unzip -q /tmp/awscli.zip -d /tmp
+/tmp/aws/install
+rm -rf /tmp/awscli.zip /tmp/aws
+
+echo "=== [4/8] containerd ==="
+apt-get install -y containerd
+mkdir -p /etc/containerd
+containerd config default >/etc/containerd/config.toml
+
+# SystemdCgroup must be true. If containerd uses cgroupfs while the kubelet
+# uses systemd, pods start and then die unpredictably under memory pressure —
+# a genuinely difficult failure to diagnose from the symptoms.
+sed -i 's/SystemdCgroup = false/SystemdCgroup = true/' /etc/containerd/config.toml
+systemctl restart containerd
+systemctl enable containerd
+
+echo "=== [5/8] kubeadm, kubelet, kubectl ==="
+mkdir -p /etc/apt/keyrings
+curl -fsSL "https://pkgs.k8s.io/core:/stable:/v$${K8S_VERSION}/deb/Release.key" \
+  | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v$${K8S_VERSION}/deb/ /" \
+  >/etc/apt/sources.list.d/kubernetes.list
+
+apt-get update -y
+apt-get install -y kubelet kubeadm kubectl
+
+# Hold the packages. An unattended apt upgrade that bumps the kubelet a minor
+# version ahead of the control plane breaks the cluster.
+apt-mark hold kubelet kubeadm kubectl
+systemctl enable kubelet
+
+echo "=== [6/8] kubeadm init ==="
+# The advertise address must be the private IP: it is what workers use to reach
+# the API server, and what goes into the served certificates.
+#PRIVATE_IP=$(curl -fsSL http://169.254.169.254/latest/meta-data/local-ipv4)
+#PUBLIC_IP=$(curl -fsSL http://169.254.169.254/latest/meta-data/public-ipv4 || echo "")
+IMDS_TOKEN=$(curl -fsSL -X PUT "http://169.254.169.254/latest/api/token" \
+  -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+
+PRIVATE_IP=$(curl -fsSL -H "X-aws-ec2-metadata-token: $${IMDS_TOKEN}" \
+  http://169.254.169.254/latest/meta-data/local-ipv4)
+PUBLIC_IP=$(curl -fsSL -H "X-aws-ec2-metadata-token: $${IMDS_TOKEN}" \
+  http://169.254.169.254/latest/meta-data/public-ipv4 || echo "")
+# The public IP is added as a certificate SAN so kubectl works from a laptop
+# without TLS errors. Omitting this is the usual cause of
+# "certificate is valid for 10.0.x.x, not <public ip>".
+CERT_SANS="$${PRIVATE_IP}"
+if [ -n "$${PUBLIC_IP}" ]; then
+  CERT_SANS="$${CERT_SANS},$${PUBLIC_IP}"
+fi
+
+kubeadm init \
+  --apiserver-advertise-address="$${PRIVATE_IP}" \
+  --apiserver-cert-extra-sans="$${CERT_SANS}" \
+  --pod-network-cidr="$${POD_CIDR}" \
+  --node-name="$(hostname -s)"
+
+# Admin kubeconfig for both root and the default ubuntu user.
+mkdir -p /root/.kube
+cp -f /etc/kubernetes/admin.conf /root/.kube/config
+
+mkdir -p /home/ubuntu/.kube
+cp -f /etc/kubernetes/admin.conf /home/ubuntu/.kube/config
+chown -R ubuntu:ubuntu /home/ubuntu/.kube
+
+export KUBECONFIG=/etc/kubernetes/admin.conf
+
+echo "=== [7/8] Flannel CNI ==="
+# Until a CNI plugin is installed every node stays NotReady and CoreDNS stays
+# Pending. This is the step most people miss after kubeadm init, and the
+# symptoms point at DNS rather than at networking.
+#
+# Flannel's manifest expects 10.244.0.0/16, which is why pod_cidr defaults to
+# that value. Changing one without the other produces a cluster where pods get
+# addresses the overlay cannot route.
+kubectl apply -f https://github.com/flannel-io/flannel/releases/latest/download/kube-flannel.yml
+
+echo "=== [8/8] Publish join command ==="
+# Workers need the join command, which contains a bearer token and the CA
+# certificate hash. Writing it to Parameter Store as a SecureString avoids
+# passing secrets through Terraform state or user-data, and means workers can
+# fetch it themselves without any SSH between nodes.
+#
+# The default token TTL is 24 hours. Regenerate with:
+#   kubeadm token create --print-join-command
+JOIN_CMD=$(kubeadm token create --print-join-command --ttl 24h)
+
+aws ssm put-parameter \
+  --region "$${AWS_REGION}" \
+  --name "$${SSM_PARAM}" \
+  --type SecureString \
+  --value "$${JOIN_CMD}" \
+  --overwrite
+
+echo "=== Control plane ready ==="
+kubectl get nodes -o wide
+touch /var/lib/k8s-bootstrap-complete

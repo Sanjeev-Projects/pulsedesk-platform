@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: db-config
+data:
+  MYSQL_HOST: "database-service"
+  MYSQL_USER: "pulsedesk"
+  MYSQL_DATABASE: "pulsedesk"
+  MYSQL_PORT: "3306"
+
