@@ -123,6 +123,7 @@ jobs:
           token: ${{ secrets.GITOPS_TOKEN }}
           path: pulsedesk-gitops
 
+      
       - name: Update development image tags
         working-directory: pulsedesk-gitops
         env:
@@ -131,28 +132,61 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import os
-          import re
 
           path = Path("environments/dev/values.yaml")
-          text = path.read_text()
+          lines = path.read_text().splitlines(keepends=True)
 
           image_tag = os.environ["IMAGE_TAG"]
 
-          text = re.sub(
-              r'(^frontend:\s*\n(?:[ \t].*\n)*?[ \t]+image:\s*\n[ \t]+tag:\s*)".*?"',
-              rf'\g<1>"{image_tag}"',
-              text,
-              flags=re.MULTILINE
-          )
+          current_section = None
+          inside_image = False
+          updated_frontend = False
+          updated_backend = False
 
-          text = re.sub(
-              r'(^backend:\s*\n(?:[ \t].*\n)*?[ \t]+image:\s*\n[ \t]+tag:\s*)".*?"',
-              rf'\g<1>"{image_tag}"',
-              text,
-              flags=re.MULTILINE
-          )
+          for i, line in enumerate(lines):
+              stripped = line.strip()
 
-          path.write_text(text)
+              if line.startswith("frontend:"):
+                  current_section = "frontend"
+                  inside_image = False
+                  continue
+
+              if line.startswith("backend:"):
+                  current_section = "backend"
+                  inside_image = False
+                  continue
+
+              if line.startswith("mysql:") or line.startswith("ingress:"):
+                  current_section = None
+                  inside_image = False
+                  continue
+
+              if current_section in ("frontend", "backend") and stripped == "image:":
+                  inside_image = True
+                  continue
+
+              if inside_image and stripped.startswith("tag:"):
+                  indent = line[:len(line) - len(line.lstrip())]
+
+                  lines[i] = f'{indent}tag: "{image_tag}"\n'
+
+                  if current_section == "frontend":
+                      updated_frontend = True
+                  elif current_section == "backend":
+                      updated_backend = True
+
+                  inside_image = False
+
+          if not updated_frontend:
+              raise SystemExit("ERROR: frontend image tag was not found")
+
+          if not updated_backend:
+              raise SystemExit("ERROR: backend image tag was not found")
+
+          path.write_text("".join(lines))
+
+          print(f"Frontend image updated to: {image_tag}")
+          print(f"Backend image updated to: {image_tag}")
           PY
 
       - name: Show updated values
