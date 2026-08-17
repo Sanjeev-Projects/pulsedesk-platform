@@ -64,10 +64,11 @@ resource "kubernetes_ingress_v1" "pulsedesk" {
     annotations = {
       "alb.ingress.kubernetes.io/scheme"      = "internet-facing"
       "alb.ingress.kubernetes.io/target-type" = "instance"
+      "alb.ingress.kubernetes.io/group.name" = "pulsedesk"
       "alb.ingress.kubernetes.io/listen-ports" = jsonencode([
         { HTTP = 80 }
-        
-])
+
+      ])
 
 
     }

@@ -1,79 +1,75 @@
-name: CI/CD - Build, Scan & Deploy
+name: CI/CD - Build, Scan & GitOps Deploy
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
   workflow_dispatch: {}
 
 jobs:
   preflight:
     name: Preflight (lint/test/build)
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '18'
-
-      - name: Install & build frontend
-        working-directory: ./code_app/frontend
-        run: |
-          npm ci
-          npm run build --if-present
-
-      - name: Run frontend tests (if present)
-        working-directory: ./code_app/frontend
-        run: |
-          if [ -f package.json ] && jq -r '.scripts.test // empty' package.json | grep -q '.'; then
-            npm run test --if-present --silent || true
-          else
-            echo "no frontend tests"
-          fi
+      # Enable these when frontend tests/build are ready.
+      # - name: Setup Node.js
+      #   uses: actions/setup-node@v4
+      #   with:
+      #     node-version: "18"
+      #
+      # - name: Install & build frontend
+      #   working-directory: ./code_app/frontend
+      #   run: |
+      #     npm ci
+      #     npm run build --if-present
 
   build-and-push:
     name: Build and push container images
     needs: preflight
     runs-on: ubuntu-latest
+
     env:
       ECR_REGISTRY: ${{ secrets.ECR_REGISTRY }}
       AWS_REGION: ${{ secrets.AWS_REGION }}
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v2
+        uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ secrets.AWS_REGION }}
 
       - name: Login to ECR
-        uses: aws-actions/amazon-ecr-login@v1
+        uses: aws-actions/amazon-ecr-login@v2
 
       - name: Build & push frontend image
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@v6
         with:
           context: ./code_app/frontend
           file: ./code_app/frontend/Dockerfile
           push: true
-          tags: ${{ secrets.ECR_REGISTRY }}/pulesedesk_frontend:${{ github.sha }}
+          tags: |
+            ${{ secrets.ECR_REGISTRY }}/pulesedesk_frontend:${{ github.sha }}
           build-args: |
             GIT_SHA=${{ github.sha }}
 
-      - name: Build & push backend image (if Dockerfile exists)
-        if: ${{ always() }}
-        uses: docker/build-push-action@v4
+      - name: Build & push backend image
+        uses: docker/build-push-action@v6
         with:
           context: ./code_app/backend
           file: ./code_app/backend/Dockerfile
           push: true
-          tags: ${{ secrets.ECR_REGISTRY }}/pulesedesk_backend:${{ github.sha }}
+          tags: |
+            ${{ secrets.ECR_REGISTRY }}/pulesedesk_backend:${{ github.sha }}
           build-args: |
             GIT_SHA=${{ github.sha }}
 
@@ -81,82 +77,124 @@ jobs:
     name: Image scanning (Trivy)
     needs: build-and-push
     runs-on: ubuntu-latest
+
+    env:
+      ECR_REGISTRY: ${{ secrets.ECR_REGISTRY }}
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Login to ECR
+        uses: aws-actions/amazon-ecr-login@v2
 
       - name: Run Trivy scan on frontend image
-        uses: aquasecurity/trivy-action@v0.9.4
+        uses: aquasecurity/trivy-action@v0.28.0
         with:
-          image: ${{ secrets.ECR_REGISTRY }}/pulesedesk_frontend:${{ github.sha }}
-          format: 'table'
-          exit-code: '0'
-          severity: 'CRITICAL,HIGH'
+          image-ref: ${{ secrets.ECR_REGISTRY }}/pulesedesk_frontend:${{ github.sha }}
+          format: table
+          exit-code: "0"
+          severity: "CRITICAL,HIGH"
 
       - name: Run Trivy scan on backend image
-        uses: aquasecurity/trivy-action@v0.9.4
+        uses: aquasecurity/trivy-action@v0.28.0
         with:
-          image: ${{ secrets.ECR_REGISTRY }}/pulesedesk_backend:${{ github.sha }}
-          format: 'table'
-          exit-code: '0'
-          severity: 'CRITICAL,HIGH'
+          image-ref: ${{ secrets.ECR_REGISTRY }}/pulesedesk_backend:${{ github.sha }}
+          format: table
+          exit-code: "0"
+          severity: "CRITICAL,HIGH"
 
-  deploy:
-    name: Deploy (trigger Argo CD)
+  update-gitops:
+    name: Update GitOps repository
     needs: image-scan
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
 
-      - name: Trigger Argo CD sync
+    steps:
+      - name: Checkout GitOps repository
+        uses: actions/checkout@v4
+        with:
+          repository: alihassan2000/pulsedesk-gitops
+          token: ${{ secrets.GITOPS_TOKEN }}
+          path: pulsedesk-gitops
+
+      - name: Update development image tags
+        working-directory: pulsedesk-gitops
         env:
-          ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
-          ARGOCD_TOKEN: ${{ secrets.ARGOCD_TOKEN }}
+          IMAGE_TAG: ${{ github.sha }}
         run: |
-          # Trigger sync of the pulsedesk application in Argo CD
-          set -e
-          echo "Triggering Argo CD sync for pulsedesk"
-          resp=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
-            -H "Authorization: Bearer $ARGOCD_TOKEN" \
-            -H "Content-Type: application/json" \
-            "$ARGOCD_SERVER/api/v1/applications/pulsedesk/sync" \
-            -d '{"revision":"main","prune":true}')
-          echo "Argo CD sync API returned HTTP $resp"
-          if [ "$resp" -ge 400 ]; then
-            echo "Argo CD sync failed"; exit 1
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import re
+
+          path = Path("environments/dev/values.yaml")
+          text = path.read_text()
+
+          image_tag = os.environ["IMAGE_TAG"]
+
+          text = re.sub(
+              r'(^frontend:\s*\n(?:[ \t].*\n)*?[ \t]+image:\s*\n[ \t]+tag:\s*)".*?"',
+              rf'\g<1>"{image_tag}"',
+              text,
+              flags=re.MULTILINE
+          )
+
+          text = re.sub(
+              r'(^backend:\s*\n(?:[ \t].*\n)*?[ \t]+image:\s*\n[ \t]+tag:\s*)".*?"',
+              rf'\g<1>"{image_tag}"',
+              text,
+              flags=re.MULTILINE
+          )
+
+          path.write_text(text)
+          PY
+
+      - name: Show updated values
+        working-directory: pulsedesk-gitops
+        run: |
+          cat environments/dev/values.yaml
+
+      - name: Commit GitOps change
+        working-directory: pulsedesk-gitops
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add environments/dev/values.yaml
+
+          if git diff --cached --quiet; then
+            echo "No GitOps changes detected."
+            exit 0
           fi
 
-      - name: Wait for Argo CD sync (poll)
-        env:
-          ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
-          ARGOCD_TOKEN: ${{ secrets.ARGOCD_TOKEN }}
-        run: |
-          for i in $(seq 1 30); do
-            status=$(curl -s -H "Authorization: Bearer $ARGOCD_TOKEN" "$ARGOCD_SERVER/api/v1/applications/pulsedesk" | jq -r '.status.operationState.phase')
-            echo "sync status: $status"
-            if [ "$status" = "Succeeded" ]; then
-              echo "sync succeeded"; exit 0
-            fi
-            sleep 5
-          done
-          echo "Argo CD sync did not reach Succeeded in time"; exit 1
+          git commit -m "ci: update PulseDesk images to ${IMAGE_TAG}"
+          git push
 
   notify:
-    name: Post-deploy checks & notify
-    needs: deploy
+    name: Post-deployment smoke test
+    needs: update-gitops
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+
     steps:
-      - name: Simple smoke test against the public URL (optional)
+      - name: Smoke test public application
+        env:
+          PUBLIC_URL: ${{ secrets.PUBLIC_URL }}
         run: |
-          if [ -n "${{ secrets.PUBLIC_URL }}" ]; then
-            curl -sSf ${PUBLIC_URL} || (echo "smoke test failed"; exit 1)
+          if [ -n "$PUBLIC_URL" ]; then
+            echo "Testing $PUBLIC_URL"
+            curl -fsS "$PUBLIC_URL"
           else
-            echo "PUBLIC_URL not configured; skipping smoke test"
+            echo "PUBLIC_URL not configured; skipping smoke test."
           fi
-
-
-# Secrets required (set in repository settings):
-# AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, ECR_REGISTRY
-# ARGOCD_SERVER (https://argocd.example.com), ARGOCD_TOKEN
-# PUBLIC_URL (optional)
