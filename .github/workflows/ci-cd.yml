@@ -69,7 +69,7 @@ jobs:
           file: ./code_app/backend/Dockerfile
           push: true
           tags: |
-            ${{ secrets.ECR_REGISTRY }}/pulesedesk_backend:${{ github.sha }}
+            ${{ secrets.ECR_REGISTRY }}/pulsedesk_backend:${{ github.sha }}
           build-args: |
             GIT_SHA=${{ github.sha }}
 
@@ -107,7 +107,7 @@ jobs:
       - name: Run Trivy scan on backend image
         uses: aquasecurity/trivy-action@v0.28.0
         with:
-          image-ref: ${{ secrets.ECR_REGISTRY }}/pulesedesk_backend:${{ github.sha }}
+          image-ref: ${{ secrets.ECR_REGISTRY }}/pulsedesk_backend:${{ github.sha }}
           format: table
           exit-code: "0"
           severity: "CRITICAL,HIGH"
