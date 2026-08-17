@@ -21,7 +21,7 @@ jobs:
       #   uses: actions/setup-node@v4
       #   with:
       #     node-version: "18"
-      #
+
       # - name: Install & build frontend
       #   working-directory: ./code_app/frontend
       #   run: |
@@ -83,9 +83,6 @@ jobs:
       AWS_REGION: ${{ secrets.AWS_REGION }}
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -195,6 +192,7 @@ jobs:
           if [ -n "$PUBLIC_URL" ]; then
             echo "Testing $PUBLIC_URL"
             curl -fsS "$PUBLIC_URL"
+            echo "Smoke test passed."
           else
             echo "PUBLIC_URL not configured; skipping smoke test."
           fi
