@@ -94,7 +94,7 @@ jobs:
         uses: aws-actions/amazon-ecr-login@v2
 
       - name: Run Trivy scan on frontend image
-        uses: aquasecurity/trivy-action@v0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ secrets.ECR_REGISTRY }}/pulesedesk_frontend:${{ github.sha }}
           format: table
@@ -102,7 +102,7 @@ jobs:
           severity: "CRITICAL,HIGH"
 
       - name: Run Trivy scan on backend image
-        uses: aquasecurity/trivy-action@v0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ secrets.ECR_REGISTRY }}/pulsedesk_backend:${{ github.sha }}
           format: table
