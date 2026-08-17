@@ -119,7 +119,7 @@ jobs:
       - name: Checkout GitOps repository
         uses: actions/checkout@v4
         with:
-          repository: alihassan2000/pulsedesk-gitops
+          repository: Sanjeev-Projects/pulsedesk-gitops
           token: ${{ secrets.GITOPS_TOKEN }}
           path: pulsedesk-gitops
 
